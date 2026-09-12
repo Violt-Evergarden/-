@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>触摸映射 · 参数</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:#0d1116; color:#dbe6f2;
+         font:14px/1.5 system-ui,"Noto Sans SC",sans-serif; }
+  #cv { display:block; width:100%; touch-action:none; background:#000; }
+  .pad { padding:10px 12px 40px; }
+  .bar { display:flex; gap:8px; margin-bottom:10px; }
+  button { flex:1 1 0; min-height:44px; border:0; border-radius:10px;
+           background:#1e2b3a; color:#dbe6f2; font-size:15px; }
+  button.primary { background:#2f6df6; color:#fff; }
+  button.danger { background:#5a2230; }
+  .card { background:#131c26; border:1px solid #22303f; border-radius:12px;
+          padding:10px 12px; margin-bottom:10px; }
+  h3 { margin:0 0 8px; font-size:13px; color:#7f97ae; letter-spacing:.06em; }
+  .kv { display:flex; align-items:center; gap:10px; margin:8px 0; }
+  .kv label { flex:0 0 76px; color:#8ea5bb; font-size:13px; }
+  input[type=range] { flex:1; }
+  input[type=number], input[type=text], select {
+    flex:1; min-height:40px; background:#0c141c; color:#dbe6f2;
+    border:1px solid #22303f; border-radius:8px; padding:0 8px; font-size:15px; }
+  .val { flex:0 0 52px; text-align:right; color:#9fb6cc;
+         font-variant-numeric:tabular-nums; }
+  #keylist { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { padding:8px 14px; border-radius:999px; background:#1b2735;
+          border:1px solid #2a3b4e; }
+  .chip.on { background:#2f6df6; border-color:#2f6df6; color:#fff; }
+  #stat { color:#7f97ae; font-size:12px; margin-bottom:10px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="pad">
+  <div id="stat">…</div>
+  <div class="bar">
+    <button id="bShot">截图</button>
+    <button id="bAdd">+ 按键</button>
+    <button id="bDel" class="danger">删除</button>
+    <button id="bSave" class="primary">保存并应用</button>
+  </div>
+  <div class="card"><h3>按键</h3><div id="keylist"></div></div>
+  <div class="card"><h3>参数（拖圆=选游戏内按键，拖方框=黑边落指区）</h3>
+    <div class="kv"><label>名称</label><input id="fName" type="text"></div>
+    <div class="kv"><label>类型</label><select id="fMode">
+      <option value="tap">点击 tap</option>
+      <option value="swipe">滑动释放 swipe</option>
+      <option value="joy">摇杆 joy</option>
+    </select></div>
+    <div class="kv"><label>灵敏度</label><input id="fSens" type="range" min="0.2" max="3" step="0.05"><span class="val" id="vSens"></span></div>
+    <div class="kv"><label>死区</label><input id="fDead" type="range" min="0" max="0.4" step="0.01"><span class="val" id="vDead"></span></div>
+    <div class="kv"><label>滑动倍率</label><input id="fMult" type="range" min="0.2" max="4" step="0.05"><span class="val" id="vMult"></span></div>
+    <div class="kv"><label>图标透明</label><input id="fAlpha" type="range" min="0.1" max="0.8" step="0.05"><span class="val" id="vAlpha"></span></div>
+  </div>
+  <div class="card"><h3>黑边几何（默认 2608x1200，游戏区 445..2163）</h3>
+    <div class="kv"><label>游戏左</label><input id="gL" type="number"></div>
+    <div class="kv"><label>游戏右</label><input id="gR" type="number"></div>
+    <div class="kv"><label>屏宽</label><input id="gW" type="number"></div>
+    <div class="kv"><label>屏高</label><input id="gH" type="number"></div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+let S = JSON.parse(native.state());
+let sel = 0, img = null, K = 1, drag = null;
+
+const cur = () => S.keys[sel];
+
+function layout() {
+  K = cv.clientWidth / S.screenW;
+  cv.height = Math.round(S.screenH * K);
+  draw();
+}
+
+function draw() {
+  const W = cv.clientWidth, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (img) ctx.drawImage(img, 0, 0, W, H);
+  const gl = S.gameLeft * K, gr = S.gameRight * K;
+  ctx.fillStyle = 'rgba(47,109,246,0.10)';
+  ctx.fillRect(gl, 0, gr - gl, H);
+  ctx.strokeStyle = '#2f6df6'; ctx.lineWidth = 2; ctx.strokeRect(gl, 1, gr - gl, H - 2);
+  ctx.fillStyle = '#64798d'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('黑边', gl / 2, 24);
+  ctx.fillText('黑边', (gr + W) / 2, 24);
+
+  S.keys.forEach((k, i) => {
+    const s = k.src, d = k.dst, on = i === sel;
+    ctx.lineWidth = on ? 4 : 2;
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(255,210,63,0.55)';
+    ctx.beginPath();
+    ctx.arc(s[0] * K, s[1] * K, s[2] * K, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(s[0] * K - 10, s[1] * K); ctx.lineTo(s[0] * K + 10, s[1] * K);
+    ctx.moveTo(s[0] * K, s[1] * K - 10); ctx.lineTo(s[0] * K, s[1] * K + 10);
+    ctx.stroke();
+
+    ctx.strokeStyle = on ? '#4de1ff' : 'rgba(77,225,255,0.55)';
+    ctx.strokeRect((d[0] - d[2] / 2) * K, (d[1] - d[3] / 2) * K, d[2] * K, d[3] * K);
+    ctx.fillStyle = on ? '#e9f6ff' : '#8fb6cc';
+    ctx.font = '16px sans-serif';
+    ctx.fillText(k.name + ' · ' + k.mode, d[0] * K, d[1] * K - d[3] * K / 2 - 8);
+
+    if (on) {
+      ctx.fillStyle = '#ffd23f';
+      ctx.fillRect(s[0] * K + s[2] * K - 9, s[1] * K - 9, 18, 18);
+      ctx.fillStyle = '#4de1ff';
+      ctx.fillRect((d[0] + d[2] / 2) * K - 9, (d[1] + d[3] / 2) * K - 9, 18, 18);
+    }
+  });
+}
+
+function dev(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / K, y: (e.clientY - r.top) / K };
+}
+
+function panelfill() {
+  const k = cur();
+  $('fName').value = k.name;
+  $('fMode').value = k.mode;
+  $('fSens').value = k.sens; $('vSens').textContent = (+k.sens).toFixed(2);
+  $('fDead').value = k.dead; $('vDead').textContent = (+k.dead).toFixed(2);
+  $('fMult').value = k.mult; $('vMult').textContent = (+k.mult).toFixed(2);
+  $('fAlpha').value = k.alpha; $('vAlpha').textContent = (+k.alpha).toFixed(2);
+  $('gL').value = S.gameLeft; $('gR').value = S.gameRight;
+  $('gW').value = S.screenW; $('gH').value = S.screenH;
+  document.querySelectorAll('#keylist .chip').forEach((c, i) => c.classList.toggle('on', i === sel));
+}
+
+function renderChips() {
+  $('keylist').innerHTML = '';
+  S.keys.forEach((k, i) => {
+    const c = document.createElement('div');
+    c.className = 'chip' + (i === sel ? ' on' : '');
+    c.textContent = k.name;
+    c.onclick = () => { sel = i; renderChips(); panelfill(); draw(); };
+    $('keylist').appendChild(c);
+  });
+}
+
+const NEAR = 26;
+function pick(p) {
+  const k = cur(), s = k.src, d = k.dst;
+  if (Math.hypot(p.x - s[0], p.y - s[1]) <= s[2]) return 'src';
+  if (Math.abs(p.x - (s[0] + s[2])) < NEAR && Math.abs(p.y - s[1]) < NEAR) return 'sr';
+  if (Math.abs(p.x - d[0]) <= d[2] / 2 && Math.abs(p.y - d[1]) <= d[3] / 2) {
+    if (Math.abs(p.x - (d[0] + d[2] / 2)) < NEAR && Math.abs(p.y - (d[1] + d[3] / 2)) < NEAR) return 'dr';
+    return 'dst';
+  }
+  return null;
+}
+
+cv.addEventListener('pointerdown', e => {
+  const p = dev(e);
+  drag = { mode: pick(p), p0: p, src: cur().src.slice(), dst: cur().dst.slice() };
+  if (drag.mode) cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag || !drag.mode) return;
+  const p = dev(e), k = cur();
+  const dx = p.x - drag.p0.x, dy = p.y - drag.p0.y;
+  if (drag.mode === 'src') { k.src[0] = drag.src[0] + dx; k.src[1] = drag.src[1] + dy; }
+  else if (drag.mode === 'sr') { k.src[2] = Math.max(20, drag.src[2] + dx); }
+  else if (drag.mode === 'dst') { k.dst[0] = drag.dst[0] + dx; k.dst[1] = drag.dst[1] + dy; }
+  else if (drag.mode === 'dr') {
+    const w = Math.max(40, (drag.p0.x - drag.dst[0]) * 2), h = Math.max(40, (drag.p0.y - drag.dst[1]) * 2);
+    k.dst[2] = w; k.dst[3] = h;
+  }
+  draw();
+});
+cv.addEventListener('pointerup', () => { drag = null; panelfill(); });
+
+$('bShot').onclick = () => {
+  const d = native.screenshot();
+  if (!d) { $('stat').textContent = '游戏截图失败（root 授权？）'; return; }
+  const im = new Image();
+  im.onload = () => { img = im; draw(); };
+  im.src = d;
+};
+$('bAdd').onclick = () => {
+  const cx = (S.gameLeft + S.gameRight) / 2;
+  S.keys.push({ name: '新按键', src: [cx, S.screenH / 2, 130],
+    dst: [S.gameRight + (S.screenW - S.gameRight) / 2, S.screenH / 2, 150, 150],
+    mode: 'tap', sens: 1, dead: 0.05, mult: 1, alpha: 0.7 });
+  sel = S.keys.length - 1;
+  renderChips(); panelfill(); draw();
+};
+$('bDel').onclick = () => {
+  if (S.keys.length <= 1) return;
+  S.keys.splice(sel, 1); sel = 0; renderChips(); panelfill(); draw();
+};
+$('bSave').onclick = () => {
+  native.save(JSON.stringify(S));
+  $('stat').textContent = '已保存并重载悬浮窗 ' + new Date().toLocaleTimeString();
+};
+
+$('fName').oninput = e => { cur().name = e.target.value; renderChips(); draw(); };
+$('fMode').onchange = e => { cur().mode = e.target.value; panelfill(); draw(); };
+[['fSens', 'sens', 'vSens'], ['fDead', 'dead', 'vDead'], ['fMult', 'mult', 'vMult'], ['fAlpha', 'alpha', 'vAlpha']]
+  .forEach(([id, field, vid]) => {
+    $(id).oninput = e => { cur()[field] = +e.target.value; $(vid).textContent = (+e.target.value).toFixed(2); draw(); };
+  });
+[['gL', 'gameLeft'], ['gR', 'gameRight'], ['gW', 'screenW'], ['gH', 'screenH']]
+  .forEach(([id, field]) => {
+    $(id).onchange = e => { S[field] = +e.target.value; layout(); };
+  });
+
+function tick() {
+  try {
+    const d = JSON.parse(native.daemon());
+    $('stat').textContent = (d.alive ? 'root 子进程 alive' : 'root 子进程 dead')
+      + ' / injector ' + (d.ready ? 'READY' : '未就绪')
+      + ' / 屏幕 ' + S.screenW + 'x' + S.screenH + ' 游戏区 ' + S.gameLeft + '..' + S.gameRight;
+  } catch (e) { $('stat').textContent = String(e); }
+}
+
+window.addEventListener('resize', layout);
+renderChips(); panelfill(); layout(); tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
